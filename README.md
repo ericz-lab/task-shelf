@@ -49,6 +49,10 @@ peer that runs Task Shelf too, each row tagged with its machine, and changes the
 machine a new job runs on, and the assistant has a machine menu. Each job still lives and runs on its own
 machine. Point every machine's `SPACE_APP_URL_TASK_SHELF` at the hub's page so the panel shows one tile.
 
+With the package installed on both machines, turn on same-app access for their connection, on each
+machine: `space connection same-app <connection id> on`. A machine still on a git deployment is
+reached through the bus as before; the page shows both kinds side by side.
+
 ## How it differs from ai-space's built-in Tasks window
 
 The panel's Settings → 定时任务 lists the tasks apps declare in their `space.yaml`; a new task there
