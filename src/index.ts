@@ -13,7 +13,7 @@ import { config, databasePath, operatorToken, serverZone } from "./config.ts";
 import { changesOf, getJob, keptRuns, openDatabase } from "./db.ts";
 import { type Lang, scheduleText } from "./describe.ts";
 import { JobError, Shelf } from "./jobs.ts";
-import { type Machines, type RemoteRequest, callerAllowed, forwarder, machineFinder, readRemote } from "./remote.ts";
+import { type Machines, type RemoteRequest, forwarder, machineFinder, readRemote, remoteAnswer, remoteCallerAllowed } from "./remote.ts";
 import { ScheduleError, isZone, nextRuns, parseSchedule } from "./schedule.ts";
 import { readTranscript, sessionOf } from "./transcript.ts";
 import { httpSpace, modelClient, type ModelFn, type SpaceApi, type SpaceRun } from "./space.ts";
@@ -134,7 +134,8 @@ export function createServer(opts: ServerOptions) {
       // The bus capability `ops`: the same app on another space asks for one of this page's routes.
       "/api/remote": {
         POST: async (req): Promise<Response> => {
-          if (!callerAllowed(req.headers.get("x-space-caller"), app)) return fail("forbidden", "only this app on another space may call ops", 403);
+          // The platform names a counterpart caller in X-Space-Caller-App; the bus in x-space-caller.
+          if (!remoteCallerAllowed(req.headers, app)) return fail("forbidden", "only this app on another space may call ops", 403);
           if ((req.headers.get("content-type") ?? "").split(";")[0]!.trim() !== "application/json") return fail("bad-request", "JSON body expected", 400);
           const r = readRemote(await body(req));
           if (!r) return fail("not-found", "not a route of this page", 404);
@@ -143,7 +144,8 @@ export function createServer(opts: ServerOptions) {
             headers: r.method === "GET" ? {} : { "content-type": "application/json" },
             ...(r.method === "GET" ? {} : { body: JSON.stringify(r.body ?? {}) }),
           });
-          return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json; charset=utf-8", "cache-control": "no-store" } });
+          // Gzipped above about 1 KB when the hub asked (`gzip`, counterpart path only).
+          return remoteAnswer(r, res.status, res.headers.get("content-type"), await res.arrayBuffer());
         },
       },
 
@@ -258,7 +260,7 @@ if (import.meta.main) {
   const space = httpSpace({ apiUrl: config.spaceApiUrl, appToken: config.spaceAppToken, operatorToken: op });
   const model = modelClient({ apiUrl: config.spaceApiUrl, token: config.spaceAppToken });
   const machines = machineFinder({ apiUrl: config.spaceApiUrl, app: config.app, local: config.machine, token: config.spaceAppToken });
-  const forward = forwarder({ apiUrl: config.spaceApiUrl, app: config.app, token: config.spaceAppToken });
+  const forward = forwarder({ apiUrl: config.spaceApiUrl, app: config.app, token: config.spaceAppToken, transport: machines.transport });
   // Agent jobs without a model run on the runtime of the Space's default model unless SHELF_AGENT_RUNTIME names one.
   let runtime = config.agentRuntime || "claude";
   const follow = async () => {
