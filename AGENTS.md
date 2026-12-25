@@ -53,6 +53,12 @@ The page uses Space Tiles, the built-in apps' UI kit (ai-space docs/ui-kit.md): 
 
 Page rules (ai-space docs/app-spec.md#app-pages): full-bleed, zh/en with the 中 / EN switch (every string in `web/i18n.ts`), theme button system → light → dark applied in `<head>` before first paint (`task-shelf.theme`, `task-shelf.lang`), the panel's accent from `?accent=<light>.<dark>` (manifest `url: /?lang={lang}&accent={accent}`) applied by the next head script as an unlayered `--accent` and kept under `space.accent` (ai-space docs/ui-kit.md#accent), `/_space/usage.js` and `/_space/feedback.js` added at runtime so Bun's bundler leaves them alone.
 
+System bar: Inside ai-space the page's header folds away and the panel's one bar stands over it.
+Every control in the header the person needs carries `data-space-item` (`="main"` for the main
+action, `="back"` for the way out of what is open), or it cannot be reached there; the logo, the name,
+中 / EN and the theme button do not. Keep the `bar.js` line in `<head>` and the `space-bar` listener in
+`web/app.ts` (docs/app-spec.md#the-system-bar in ai-space).
+
 ## Deployment
 
 Every machine runs its own instance: ai-space keeps scheduler, tasks and runs per machine, so a job lives and runs on the machine whose instance made it, with that machine's operator credential.

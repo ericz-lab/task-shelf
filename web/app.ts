@@ -898,6 +898,14 @@ function cycleTheme() {
   themeLabel();
 }
 
+// In the system bar the panel's language and theme hold, and change while the page is open; they are not saved.
+addEventListener("space-bar", (e) => {
+  const panel = (e as CustomEvent<{ lang: Lang; theme: "light" | "dark" }>).detail;
+  root.dataset.mode = panel.theme;
+  if (panel.lang === S.lang) return themeLabel();
+  S.lang = panel.lang;
+  applyLang();
+});
 // ---------------------------------------------------------------- wiring
 
 for (const b of $$("[data-lang]")) b.addEventListener("click", () => { S.lang = b.dataset.lang as Lang; store.set("task-shelf.lang", S.lang); writeUrl(); applyLang(); });

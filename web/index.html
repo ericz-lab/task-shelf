@@ -13,6 +13,9 @@
      styles.css imports the copy into layer kit and keeps its own rules in layer app; the space's version goes into layer space,
      added at runtime so the bundler leaves the path alone (a 404 on an older ai-space or on the app's own port is ignored). -->
 <script>(function(){var s=document.createElement("style");s.textContent='@layer kit, space, app;@import url("/_space/ui.css") layer(space);';document.head.appendChild(s)})()</script>
+<!-- Inside Space the system bar stands over the page: the header marked data-space-bar folds away, and the
+     controls in it marked data-space-item move into that bar (docs/app-spec.md#the-system-bar in ai-space). -->
+<script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
 <link rel="stylesheet" href="./styles.css">
 <!-- ai-space usage heartbeat (docs/usage.md); added at runtime so Bun's HTML bundler leaves it alone -->
 <script>(function(){var s=document.createElement("script");s.src="/_space/usage.js";s.defer=true;document.head.appendChild(s)})()</script>
@@ -42,8 +45,8 @@
 <div class="sp-app">
   <nav class="sp-tile sp-side" id="side" data-i18n-aria="navAria" aria-label="应用导航">
     <div class="sp-brand">
-      <img class="sp-logo app-logo" src="/icon.png" alt="" aria-hidden="true" width="32" height="32">
-      <div class="sp-brand-txt"><strong data-i18n="app">定时任务收纳</strong></div>
+      <img class="sp-logo app-logo" data-space-bar src="/icon.png" alt="" aria-hidden="true" width="32" height="32">
+      <div class="sp-brand-txt" data-space-bar><strong data-i18n="app">定时任务收纳</strong></div>
       <button type="button" class="sp-icon-btn sp-side-close" data-act="drawer-close" data-i18n-aria="navClose" aria-label="关闭菜单"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
     <div class="sp-search" role="search">
@@ -69,7 +72,7 @@
         </div>
       </div>
     </div>
-    <div class="sp-side-foot">
+    <div class="sp-side-foot" data-space-bar>
       <div class="sp-seg sm" role="group" aria-label="界面语言" data-i18n-aria="langAria">
         <button type="button" data-lang="zh" aria-pressed="true" lang="zh">中</button>
         <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
@@ -84,20 +87,20 @@
 
   <div class="sp-work has-aside">
     <main class="sp-center" id="main">
-      <div class="sp-mbar">
-        <button type="button" class="sp-icon-btn" data-act="nav-open" data-i18n-aria="navOpen" aria-label="打开菜单"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <div class="sp-mbar" data-space-bar>
+        <button type="button" class="sp-icon-btn" data-act="nav-open" data-space-item data-i18n-aria="navOpen" aria-label="打开菜单"><svg class="ic"><use href="#i-menu"/></svg></button>
         <strong data-i18n="app">定时任务收纳</strong>
-        <button type="button" class="sp-icon-btn" data-act="as-open" data-i18n-aria="assistantOpen" aria-label="AI 助手"><svg class="ic"><use href="#i-chat"/></svg></button>
+        <button type="button" class="sp-icon-btn" data-act="as-open" data-space-item data-i18n-aria="assistantOpen" aria-label="AI 助手"><svg class="ic"><use href="#i-chat"/></svg></button>
       </div>
 
-      <header class="sp-head">
+      <header class="sp-head" data-space-bar>
         <div class="head-title">
-          <h1 id="view-title">任务</h1>
-          <p class="sum" id="sum" aria-live="polite"></p>
+          <h1 id="view-title" data-space-item>任务</h1>
+          <p class="sum" id="sum" data-space-item aria-live="polite"></p>
         </div>
         <div class="sp-head-actions">
-          <button type="button" class="sp-btn sp-only-mid" data-act="as-open"><svg class="ic"><use href="#i-chat"/></svg><span data-i18n="assistantOpen">AI 助手</span></button>
-          <button type="button" class="sp-btn-ink" data-act="new"><svg class="ic"><use href="#i-plus"/></svg><span data-i18n="newJob">新建任务</span></button>
+          <button type="button" class="sp-btn sp-only-mid" data-act="as-open" data-space-item><svg class="ic"><use href="#i-chat"/></svg><span data-i18n="assistantOpen">AI 助手</span></button>
+          <button type="button" class="sp-btn-ink" data-act="new" data-space-item="main"><svg class="ic"><use href="#i-plus"/></svg><span data-i18n="newJob">新建任务</span></button>
         </div>
       </header>
 
