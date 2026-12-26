@@ -8,14 +8,16 @@ spec: 2
 name: task-shelf
 version: 0.2.4
 title: Task Shelf
-description: A home for small scheduled jobs that have no app of their own. You add, edit, pause, resume and run your jobs by hand or by asking the AI assistant; ai-space's scheduler runs them.
+description: A home for small scheduled jobs that have no app of their own. You add, edit, pause, resume and run your jobs by hand or in a conversation with its agent; ai-space's scheduler runs them.
 icon: icon.png
 status: active
 repo: https://github.com/ericz-lab/task-shelf.git
 i18n:
   zh:
     title: 定时任务收纳
-    description: 收纳没有自己界面的零散定时任务。只列出在这里新建的任务，可以新建、修改、暂停、恢复、立即运行，可以手动，也可以交给 AI 助手；运行由 ai-space 的调度器负责。
+    description: 收纳没有自己界面的零散定时任务。只列出在这里新建的任务，可以新建、修改、暂停、恢复、立即运行，可以手动，也可以在对话里交给任务管家；运行由 ai-space 的调度器负责。
+    agents:
+      keeper: { title: 任务管家, description: 说明这里的定时任务和失败原因，新建、修改、暂停、恢复、立即运行；删除前先问你。 }
 
 requires:
   spaceApi: 1
@@ -25,7 +27,7 @@ offline:
   features:
     - List, create, edit, pause, resume and run this machine's jobs
   online:
-    - The AI assistant
+    - Conversations with its agent
     - Jobs on other machines
 
 # The bundle `bun run build` makes; ai-space hands over PORT and stops it when idle.
@@ -41,7 +43,7 @@ launch:
 build:
   install: bun install --frozen-lockfile
   run: bun run build
-  include: [dist, icon.png]
+  include: [dist, icon.png, src/cli.ts, src/describe.ts, agents]
 
 # One page over every machine on a package install: Task Shelf on another machine of a connection
 # that has same-app access on reaches this one's /api/remote with a service token (src/remote.ts).
@@ -50,14 +52,39 @@ counterparts:
   protocol: 1
   paths: [/api/remote]
 
-model:
-  default: junior
-  tags:
-    assistant: junior
+# Whom a conversation beside the page talks to (the bar's New conversation). `tools` are what it may do without
+# asking: every command of src/cli.ts except `archive`, which ai-space then asks the person about each time.
+agents:
+  - name: keeper
+    title: Job Keeper
+    description: Explains the jobs kept here and why one failed, and creates, changes, pauses, resumes and runs them. Asks before it deletes one.
+    avatar: agents/keeper.svg
+    prompt: agents/keeper.md
+    tools:
+      - Read
+      - Grep
+      - Glob
+      - "Bash(bun src/cli.ts help)"
+      - "Bash(bun src/cli.ts list)"
+      - "Bash(bun src/cli.ts list *)"
+      - "Bash(bun src/cli.ts show *)"
+      - "Bash(bun src/cli.ts runs *)"
+      - "Bash(bun src/cli.ts conversation *)"
+      - "Bash(bun src/cli.ts preview *)"
+      - "Bash(bun src/cli.ts create *)"
+      - "Bash(bun src/cli.ts update *)"
+      - "Bash(bun src/cli.ts pause *)"
+      - "Bash(bun src/cli.ts resume *)"
+      - "Bash(bun src/cli.ts run *)"
+      - "Bash(bun src/cli.ts restore *)"
+      - "Bash(bun src/cli.ts machines)"
+      - "Bash(bun src/cli.ts chats)"
+      - "Bash(bun src/cli.ts chats *)"
 
+# The command line of the agent comes in here too: a call wakes the sleeping package (src/cli.ts).
 provides:
   ops:
-    description: A request for one of Task Shelf's own page routes on this machine (list, runs, a run's conversation, create, change, pause, resume, run, archive, restore, assistant), from Task Shelf on another space.
+    description: A request for one of Task Shelf's own page routes on this machine (list, runs, a run's conversation, create, change, pause, resume, run, archive, restore, past chats), from Task Shelf on another space or from its own command line.
     http: { method: POST, path: /api/remote }
     timeout: 3m
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "./db.ts";
 import { createServer } from "./index.ts";
-import { GZIP_MARK, MAX_UNPACKED, TIMEOUTS, type Transport, callerAllowed, forwarder, machineFinder, readRemote, remoteAnswer, remoteCallerAllowed, timeoutOf } from "./remote.ts";
+import { GZIP_MARK, MAX_UNPACKED, TIMEOUTS, type Transport, callerAllowed, forwarder, machineFinder, ownCaller, readOwn, readRemote, remoteAnswer, remoteCallerAllowed, timeoutOf } from "./remote.ts";
 import { fakeSpace } from "./testing.ts";
 
 const NOW = Date.parse("2026-11-08T13:00:00.000Z");
@@ -20,6 +20,21 @@ describe("readRemote", () => {
     expect(readRemote({ method: "GET", path: "/healthz" })).toBeNull();
     expect(readRemote({ method: "GET", path: "/api/../healthz" })).toBeNull();
     expect(readRemote("nope")).toBeNull();
+  });
+
+  test("this machine's own command line may name another machine, and only its page routes", () => {
+    expect(readOwn({ method: "GET", path: "/api/overview" })).toEqual({ method: "GET", path: "/api/overview" });
+    expect(readOwn({ method: "GET", path: "/api/machines" })).toEqual({ method: "GET", path: "/api/machines" });
+    expect(readOwn({ method: "POST", path: "/api/machines" })).toBeNull();
+    expect(readOwn({ method: "POST", path: "/api/m/box/api/jobs/3/pause", body: { a: 1 } })).toEqual({ method: "POST", path: "/api/m/box/api/jobs/3/pause", body: { a: 1 } });
+    expect(readOwn({ method: "GET", path: "/api/m/box/healthz" })).toBeNull();
+    expect(readOwn({ method: "GET", path: "/api/m/box/api/m/far/api/overview" })).toBeNull();
+    expect(readOwn({ method: "GET", path: "/api/m/box/../../healthz" })).toBeNull();
+    expect(readOwn({ method: "POST", path: "/api/remote" })).toBeNull();
+    const h = (o: Record<string, string>) => new Headers(o);
+    expect(ownCaller(h({ "x-space-caller": "task-shelf" }), "task-shelf")).toBe(true);
+    expect(ownCaller(h({ "x-space-caller": "hub/task-shelf" }), "task-shelf")).toBe(false);
+    expect(ownCaller(h({ "x-space-caller": "task-shelf", "x-space-caller-app": "task-shelf" }), "task-shelf")).toBe(false);
   });
 
   test("callers: this app here or on another space", () => {
@@ -52,7 +67,7 @@ describe("machineFinder", () => {
 
 describe("one page over two machines", () => {
   const mk = (machine: string, extra: Partial<Parameters<typeof createServer>[0]> = {}) => createServer({
-    db: openDatabase(":memory:"), space: fakeSpace({ now: () => NOW }), model: null, port: 0, web: false, app: "task-shelf", machine, machineZone: "UTC",
+    db: openDatabase(":memory:"), space: fakeSpace({ now: () => NOW }), port: 0, web: false, app: "task-shelf", machine, machineZone: "UTC",
     dataDir: mkdtempSync(join(tmpdir(), "task-shelf-")), now: () => NOW, log: () => {}, ...extra,
   });
   const peer = mk("david");
@@ -247,7 +262,7 @@ describe("counterparts", () => {
 
 describe("one page over two machines, over a service token", () => {
   const mk = (machine: string, extra: Partial<Parameters<typeof createServer>[0]> = {}) => createServer({
-    db: openDatabase(":memory:"), space: fakeSpace({ now: () => NOW }), model: null, port: 0, web: false, app: "task-shelf", machine, machineZone: "UTC",
+    db: openDatabase(":memory:"), space: fakeSpace({ now: () => NOW }), port: 0, web: false, app: "task-shelf", machine, machineZone: "UTC",
     dataDir: mkdtempSync(join(tmpdir(), "task-shelf-")), now: () => NOW, log: () => {}, ...extra,
   });
   const peer = mk("laptop");

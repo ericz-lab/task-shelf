@@ -14,7 +14,7 @@ export const config = {
   /** What this space calls itself; every row is labelled with it. */
   machine: env("SPACE_NAME"),
   spaceApiUrl: env("SPACE_API_URL", "http://127.0.0.1:8700").replace(/\/$/, ""),
-  /** Reads (tasks, runs, apps) and model calls go with the app's own token. */
+  /** Reads (tasks, runs, apps, machines) go with the app's own token. */
   spaceAppToken: env("SPACE_APP_TOKEN"),
   dataDir: resolve(env("SPACE_APP_DATA_DIR", "data")),
   /**
@@ -24,7 +24,6 @@ export const config = {
   agentRuntime: env("SHELF_AGENT_RUNTIME"),
   /** Zone for new jobs when neither the person nor the page gives one (docs/time.md: documented default). */
   defaultZone: env("SHELF_DEFAULT_TZ", "UTC"),
-  assistantTimeoutMs: num("SHELF_ASSISTANT_TIMEOUT_MS", 120_000),
   /** Claude Code's folder on this machine: where the session a run names is read from (src/transcript.ts). */
   claudeDir: env("CLAUDE_CONFIG_DIR") || join(homedir(), ".claude"),
 };

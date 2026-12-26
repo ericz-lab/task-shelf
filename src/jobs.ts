@@ -23,7 +23,7 @@ export class JobError extends Error {
   constructor(readonly code: JobErrorCode | ScheduleError["code"], message: string, readonly status = 400) { super(message); }
 }
 
-/** What the page and the assistant send to create or change a job (every field optional on change). */
+/** What the page and the command line send to create or change a job (every field optional on change). */
 export interface JobInput {
   name?: unknown;
   description?: unknown;

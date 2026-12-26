@@ -1,5 +1,5 @@
 /**
- * Schedules in words, in Chinese and English. Shared by the page and the assistant's context, so it
+ * Schedules in words, in Chinese and English. Shared by the page and the command line, so it
  * has no dependencies. Common cron shapes get a sentence; anything else is shown as the expression.
  */
 export type Lang = "zh" | "en";
