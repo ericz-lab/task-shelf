@@ -3,7 +3,7 @@
 A home for small scheduled jobs that have no app of their own: a nightly export script, an hourly
 HTTP ping, a daily AI prompt. You keep them here; ai-space's scheduler runs them.
 
-> **Works best with [ai-space](https://github.com/ericz-lab/ai-space) · 配合 ai-space 使用效果更佳.** Task Shelf is an ai-space app and needs a space to do its work: the jobs are ai-space tasks, so the space's scheduler runs them and keeps their run history, its model service answers the assistant and the AI-prompt jobs, and its panel, notifications and peers show the jobs of every machine.
+> **Works best with [ai-space](https://github.com/ericz-lab/ai-space) · 配合 ai-space 使用效果更佳.** Task Shelf is an ai-space app and needs a space to do its work: the jobs are ai-space tasks, so the space's scheduler runs them and keeps their run history, its agent runtimes answer conversations about them and run the AI-prompt jobs, and its panel, notifications and peers show the jobs of every machine.
 
 The tasks page shows only the jobs kept here. Tasks of other apps and ai-space's own tasks
 (`space/*`, every app's `backup`) are left out: their own app or ai-space looks after them.
@@ -28,8 +28,19 @@ claude -p "$PROMPT" --session-id "$SID"
 The session is read on the machine the job ran on, from Claude Code's own folder; once Claude Code
 has removed an old session the button says so.
 
-The **AI assistant** on the right does the same things by chat: "every weekday at 08:30 Los Angeles
-time run `bun scripts/report.ts`", "pause the export", "run ping now", "why did ping fail?". Deleting a job always waits for you to press 确认删除 / Confirm.
+**New conversation / 新对话** in ai-space's bar over the page opens a conversation with the app's agent,
+the Job Keeper (任务管家), beside it. It knows which jobs are on screen and which one is open, and does the same
+things as the page: "every weekday at 08:30 Los Angeles time run `bun scripts/report.ts`", "pause the export",
+"run ping now", "why did ping fail?", "what runs in the next hour?". It asks before it deletes a job; a deleted
+job can be restored.
+
+The same from a shell in the app's directory, with the service running:
+
+```bash
+SHELF_URL=http://127.0.0.1:<port> bun src/cli.ts list     # `help` shows every command
+```
+
+What was said in the chat the page had until 0.2.4 is kept: `bun src/cli.ts chats`.
 
 ## Install
 
@@ -46,7 +57,7 @@ Agent jobs that name no model run on the runtime of the Space's default model; s
 
 Install it on every machine whose scheduler should run jobs. The page on the hub shows the jobs of every
 peer that runs Task Shelf too, each row tagged with its machine, and changes them there: the form asks which
-machine a new job runs on, and the assistant has a machine menu. Each job still lives and runs on its own
+machine a new job runs on, and in a conversation you name it. Each job still lives and runs on its own
 machine. Point every machine's `SPACE_APP_URL_TASK_SHELF` at the hub's page so the panel shows one tile.
 
 With the package installed on both machines, turn on same-app access for their connection, on each
@@ -57,7 +68,7 @@ reached through the bus as before; the page shows both kinds side by side.
 
 The panel's Settings → 定时任务 lists the tasks apps declare in their `space.yaml`; a new task there
 means writing or changing an app. Task Shelf is where jobs without an app live: you create and change
-them here, by form or by chat, and they run as ai-space tasks of this app (`task-shelf/<name>`), so
+them here, by form or in a conversation, and they run as ai-space tasks of this app (`task-shelf/<name>`), so
 the built-in window, notifications and run history see them too.
 
 ## Kinds of job
