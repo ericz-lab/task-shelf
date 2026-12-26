@@ -3,8 +3,7 @@ import type { SpaceSchedule } from "./schedule.ts";
 /**
  * What this app asks ai-space for (docs/scheduler.md, docs/model.md):
  *   - reads: every task on this machine, a task's runs, the app registry (app token);
- *   - writes: create, change, run and remove this app's own tasks (operator token, see config.ts);
- *   - model calls for the assistant (app token; the manifest's tier for the tag picks the model).
+ *   - writes: create, change, run and remove this app's own tasks (operator token, see config.ts).
  * The page never sees either token.
  */
 
@@ -128,34 +127,5 @@ export function httpSpace(opts: { apiUrl: string; appToken: string; operatorToke
     },
     // The panel's setting; reading it is an owner route, so it takes the operator credential.
     defaultModel: async () => (opts.operatorToken ? (await call<{ appDefault?: string }>("GET", "/api/model/preferences", opts.operatorToken)).data.appDefault : undefined),
-  };
-}
-
-// ---------------------------------------------------------------- model
-
-export type ModelResult = { ok: true; text: string } | { ok: false; error: string };
-export interface ModelRequest { system: string; prompt: string; tag: string; timeoutMs?: number }
-export type ModelFn = (req: ModelRequest) => Promise<ModelResult>;
-
-/** One model call through ai-space (POST /api/model/run), as biz-ideas makes them. No model is named: the manifest's tier for the tag decides. */
-export function modelClient(opts: { apiUrl: string; token: string; fetch?: typeof fetch }): ModelFn | null {
-  if (!opts.apiUrl || !opts.token) return null;
-  const f = opts.fetch ?? fetch;
-  return async (req) => {
-    const timeoutMs = req.timeoutMs ?? 120_000;
-    try {
-      const res = await f(`${opts.apiUrl}/api/model/run`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${opts.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ system: req.system, prompt: req.prompt, tag: req.tag, mode: "slim", timeoutMs }),
-        signal: AbortSignal.timeout(timeoutMs + 30_000),
-        timeout: false,
-      } as RequestInit);
-      const out = (await res.json().catch(() => ({}))) as { ok?: boolean; text?: string; error?: string };
-      if (!res.ok || !out.ok) return { ok: false, error: out.error ?? `model service answered HTTP ${res.status}` };
-      return { ok: true, text: (out.text ?? "").trim() };
-    } catch (e) {
-      return { ok: false, error: (e as Error).name === "TimeoutError" ? `no answer from the model within ${Math.round(timeoutMs / 1000)}s` : `model service unreachable: ${(e as Error).message}` };
-    }
   };
 }

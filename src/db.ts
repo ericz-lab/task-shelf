@@ -5,7 +5,7 @@ import type { SpaceRun } from "./space.ts";
 /**
  * The job store: this app's own jobs (the definitions; ai-space keeps the clock, the runs and the
  * state), the runs kept when a job's ai-space task is replaced or archived, an append-only log of
- * every change, and the assistant's conversation. Instants are integer milliseconds (docs/time.md).
+ * every change, and the conversations of the page's former chat. Instants are integer milliseconds (docs/time.md).
  */
 
 export type JobKind = "command" | "http" | "agent";
@@ -82,15 +82,6 @@ CREATE TABLE IF NOT EXISTS chat (
   actions TEXT,
   confirm TEXT,
   created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pending (
-  token TEXT PRIMARY KEY,
-  job_id INTEGER NOT NULL,
-  action TEXT NOT NULL,
-  chat_id INTEGER,
-  created_at INTEGER NOT NULL,
-  resolved_at INTEGER,
-  outcome TEXT
 );
 `;
 
@@ -197,62 +188,34 @@ export function changesOf(db: Database, jobId: number, limit = 20): Change[] {
   ).all(jobId, limit).map((r) => ({ id: r.id, jobId: r.job_id, at: r.at, actor: r.actor, action: r.action, detail: r.detail }));
 }
 
-// ---------------------------------------------------------------- assistant conversation
+// ---------------------------------------------------------------- former conversations
 
-export interface ActionResult { tool: string; ok: boolean; summary: string; jobId?: number; error?: string }
-export interface ConfirmCard { token: string; jobId: number; name: string; action: "archive"; state: "open" | "done" | "declined" | "failed"; error?: string }
-export interface ChatMessage { id: number; session: number; role: "user" | "assistant"; text: string; actions: ActionResult[]; confirm: ConfirmCard | null; createdAt: number }
+/**
+ * Until 0.2.4 the page had a chat of its own. What was said there stays in `chat` and can be read;
+ * nothing writes to it any more. (A database from then also keeps its `pending` table, unused.)
+ */
+export interface ChatMessage {
+  id: number; session: number; role: "user" | "assistant"; text: string; createdAt: number;
+  /** What an answer did, and the deletion it asked about. */
+  actions: { tool: string; ok: boolean; summary: string; error?: string }[];
+  confirm: { name: string; state: string; error?: string } | null;
+}
+export interface ChatSession { session: number; messages: number; first: string; startedAt: number; lastAt: number }
 
 type ChatRow = { id: number; session: number; role: "user" | "assistant"; text: string; actions: string | null; confirm: string | null; created_at: number };
-const chatFrom = (r: ChatRow): ChatMessage => ({
-  id: r.id, session: r.session, role: r.role, text: r.text, actions: r.actions ? JSON.parse(r.actions) : [], confirm: r.confirm ? JSON.parse(r.confirm) : null, createdAt: r.created_at,
-});
 
-export function currentSession(db: Database): number {
-  return db.query<{ s: number | null }, []>("SELECT MAX(session) AS s FROM chat").get()?.s ?? 1;
+/** The conversations, newest first, each with the words it began with. */
+export function chatSessions(db: Database): ChatSession[] {
+  return db.query<ChatSession, []>(
+    `SELECT session, COUNT(*) AS messages, MIN(created_at) AS startedAt, MAX(created_at) AS lastAt,
+       COALESCE((SELECT text FROM chat f WHERE f.session = c.session AND f.role = 'user' ORDER BY f.id LIMIT 1), '') AS first
+     FROM chat c GROUP BY session ORDER BY session DESC`,
+  ).all();
 }
 
-/** A new conversation starts a new session; earlier ones stay in the table. */
-export function nextSession(db: Database): number {
-  return currentSession(db) + 1;
-}
-
-export function addMessage(db: Database, m: Omit<ChatMessage, "id">): ChatMessage {
-  const r = db.query<{ id: number }, [number, string, string, string | null, string | null, number]>(
-    "INSERT INTO chat (session, role, text, actions, confirm, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-  ).get(m.session, m.role, m.text, m.actions.length ? JSON.stringify(m.actions) : null, m.confirm ? JSON.stringify(m.confirm) : null, m.createdAt)!;
-  return { ...m, id: r.id };
-}
-
-export function messages(db: Database, session: number, limit = 60): ChatMessage[] {
-  return db.query<ChatRow, [number, number]>("SELECT * FROM (SELECT * FROM chat WHERE session = ? ORDER BY id DESC LIMIT ?) ORDER BY id").all(session, limit).map(chatFrom);
-}
-
-export function sessionOf(db: Database, chatId: number): number | null {
-  return db.query<{ session: number }, [number]>("SELECT session FROM chat WHERE id = ?").get(chatId)?.session ?? null;
-}
-
-export function setConfirm(db: Database, chatId: number, confirm: ConfirmCard): void {
-  db.query("UPDATE chat SET confirm = ? WHERE id = ?").run(JSON.stringify(confirm), chatId);
-}
-
-export interface Pending { token: string; jobId: number; action: "archive"; chatId: number | null; createdAt: number; resolvedAt: number | null; outcome: string | null }
-
-export function addPending(db: Database, p: Omit<Pending, "resolvedAt" | "outcome">): void {
-  db.query("INSERT INTO pending (token, job_id, action, chat_id, created_at) VALUES (?, ?, ?, ?, ?)").run(p.token, p.jobId, p.action, p.chatId, p.createdAt);
-}
-
-export function setPendingChat(db: Database, token: string, chatId: number): void {
-  db.query("UPDATE pending SET chat_id = ? WHERE token = ?").run(chatId, token);
-}
-
-export function getPending(db: Database, token: string): Pending | null {
-  const r = db.query<{ token: string; job_id: number; action: "archive"; chat_id: number | null; created_at: number; resolved_at: number | null; outcome: string | null }, [string]>(
-    "SELECT * FROM pending WHERE token = ?",
-  ).get(token);
-  return r ? { token: r.token, jobId: r.job_id, action: r.action, chatId: r.chat_id, createdAt: r.created_at, resolvedAt: r.resolved_at, outcome: r.outcome } : null;
-}
-
-export function resolvePending(db: Database, token: string, outcome: string, now: number): boolean {
-  return db.query("UPDATE pending SET resolved_at = ?, outcome = ? WHERE token = ? AND resolved_at IS NULL").run(now, outcome, token).changes === 1;
+export function chatMessages(db: Database, session: number): ChatMessage[] {
+  return db.query<ChatRow, [number]>("SELECT * FROM chat WHERE session = ? ORDER BY id").all(session).map((r) => ({
+    id: r.id, session: r.session, role: r.role, text: r.text, createdAt: r.created_at,
+    actions: r.actions ? JSON.parse(r.actions) : [], confirm: r.confirm ? JSON.parse(r.confirm) : null,
+  }));
 }

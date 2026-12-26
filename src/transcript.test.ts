@@ -58,7 +58,7 @@ describe("a run's conversation", () => {
 
     const NOW = Date.parse("2026-11-10T18:00:00.000Z");
     const space = fakeSpace({ now: () => NOW });
-    const app = createServer({ db: openDatabase(":memory:"), space, model: null, port: 0, web: false, app: "task-shelf", machine: "box", machineZone: "UTC", dataDir: mkdtempSync(join(tmpdir(), "task-shelf-")), claudeDir, now: () => NOW, log: () => {} });
+    const app = createServer({ db: openDatabase(":memory:"), space, port: 0, web: false, app: "task-shelf", machine: "box", machineZone: "UTC", dataDir: mkdtempSync(join(tmpdir(), "task-shelf-")), claudeDir, now: () => NOW, log: () => {} });
     try {
       const base = `http://127.0.0.1:${app.port}`;
       await fetch(`${base}/api/jobs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "intake", kind: "command", command: "true", schedule: { kind: "cron", expr: "0 9 * * *" }, zone: "UTC" }) });

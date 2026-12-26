@@ -30,8 +30,7 @@ const ROUTES: [Method[], RegExp][] = [
   [["POST"], /^\/api\/jobs\/\d+\/(pause|resume|run|archive|restore)$/],
   [["POST"], /^\/api\/reconcile$/],
   [["POST"], /^\/api\/schedule\/preview$/],
-  [["GET", "POST"], /^\/api\/assistant$/],
-  [["POST"], /^\/api\/assistant\/(new|confirm)$/],
+  [["GET"], /^\/api\/chats(\/\d+)?$/],
 ];
 
 /**
@@ -54,6 +53,22 @@ export function readRemote(v: unknown): RemoteRequest | null {
   return { method: method as Method, path, ...(o.body !== undefined ? { body: o.body } : {}), ...(o.gzip ? { gzip: true } : {}) };
 }
 
+/**
+ * The same for a call this machine's own app made (`ownCaller`): its command line (src/cli.ts) comes in
+ * through the bus, which wakes a sleeping package, and may also ask which machines there are and for a
+ * page route of one of them. Another machine may not: a request goes one hop.
+ */
+export function readOwn(v: unknown): RemoteRequest | null {
+  const r = readRemote(v);
+  if (r || !v || typeof v !== "object") return r;
+  const { path, ...rest } = v as { path?: unknown };
+  if (typeof path !== "string") return null;
+  if (path === "/api/machines") return (rest as { method?: unknown }).method === "GET" ? { method: "GET", path } : null;
+  const m = /^\/api\/m\/[^/]+(\/api\/.*)$/.exec(path);
+  const there = m && readRemote({ ...rest, path: m[1] });
+  return there ? { ...there, path } : null;
+}
+
 /** Only this app calls `ops`: here (`task-shelf`) or on a hub (`<hub>/task-shelf`). */
 export function callerAllowed(caller: string | null, app: string): boolean {
   return Boolean(caller) && (caller === app || caller!.endsWith(`/${app}`));
@@ -73,6 +88,9 @@ export function remoteCallerAllowed(headers: Headers, app: string): boolean {
   if (viaCounterpart !== null) return viaCounterpart.trim() === app;
   return callerAllowed(headers.get("x-space-caller"), app);
 }
+
+/** Whether the caller is this app on this very machine: the bus names a hub's call `<hub>/task-shelf`, a counterpart's comes with its own header. */
+export const ownCaller = (headers: Headers, app: string): boolean => headers.get("x-space-caller-app") === null && headers.get("x-space-caller") === app;
 
 // ---------------------------------------------------------------- packed answers
 
@@ -208,7 +226,7 @@ export function machineFinder(o: { apiUrl: string; app: string; local: string; t
  * How long a forwarded request waits for the machine. A machine that went to sleep can leave its
  * tunnel accepting connections that never answer, so a read gives up sooner (past the 15 s the
  * machine itself waits for its ai-space); a counterpart's read gets 30 s, its connection channel may
- * be slow. A write (the assistant's model call among them) keeps the long wait it needs.
+ * be slow. A write keeps the long wait it needs.
  */
 export interface Timeouts { read: number; write: number; counterpartRead: number }
 export const TIMEOUTS: Timeouts = { read: 20_000, write: 170_000, counterpartRead: 30_000 };

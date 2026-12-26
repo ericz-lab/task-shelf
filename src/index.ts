@@ -1,27 +1,25 @@
 /**
  * task-shelf: a home for small scheduled jobs that have no app of their own. The page lists only the
  * jobs kept here; other apps' tasks and ai-space's own are left out. The jobs are stored here and run by ai-space's
- * scheduler as tasks of this app (src/jobs.ts); the tasks page has an assistant that manages them by
- * chat (src/assistant.ts). The service binds 127.0.0.1 only; ai-space hands over PORT, DATABASE_URL,
- * SPACE_API_URL, SPACE_NAME and the app token.
+ * scheduler as tasks of this app (src/jobs.ts). A conversation with the app's agent (agents/keeper.md)
+ * manages them through src/cli.ts, which calls these same routes. The service binds 127.0.0.1 only;
+ * ai-space hands over PORT, DATABASE_URL, SPACE_API_URL, SPACE_NAME and the app token.
  */
 import type { Database } from "bun:sqlite";
 import index from "../web/index.html";
-import { Assistant } from "./assistant.ts";
 import { buildRows, countRows, nextUp, type Row } from "./catalog.ts";
 import { config, databasePath, operatorToken, serverZone } from "./config.ts";
-import { changesOf, getJob, keptRuns, openDatabase } from "./db.ts";
-import { type Lang, scheduleText } from "./describe.ts";
+import { type Actor, changesOf, chatMessages, chatSessions, getJob, keptRuns, openDatabase } from "./db.ts";
+import { scheduleText } from "./describe.ts";
 import { JobError, Shelf } from "./jobs.ts";
-import { type Machines, type RemoteRequest, forwarder, machineFinder, readRemote, remoteAnswer, remoteCallerAllowed } from "./remote.ts";
+import { type Machines, type RemoteRequest, forwarder, machineFinder, ownCaller, readOwn, readRemote, remoteAnswer, remoteCallerAllowed } from "./remote.ts";
 import { ScheduleError, isZone, nextRuns, parseSchedule } from "./schedule.ts";
 import { readTranscript, sessionOf } from "./transcript.ts";
-import { httpSpace, modelClient, type ModelFn, type SpaceApi, type SpaceRun } from "./space.ts";
+import { httpSpace, type SpaceApi, type SpaceRun } from "./space.ts";
 
 export interface ServerOptions {
   db: Database;
   space: SpaceApi;
-  model: ModelFn | null;
   port?: number;
   app?: string;
   machine?: string;
@@ -57,10 +55,11 @@ function sameOrigin(req: Request): boolean {
   try { return new URL(origin).host === (req.headers.get("x-forwarded-host") ?? req.headers.get("host")); } catch { return false; }
 }
 
-const langOf = (v: unknown): Lang => (v === "en" ? "en" : "zh");
+/** Who a change is logged for: the agent's command line says so in the body, everything else is the page. */
+const actorOf = (b: Record<string, unknown>): Actor => (b.actor === "assistant" ? "assistant" : "page");
 
 export function createServer(opts: ServerOptions) {
-  const { db, space, model } = opts;
+  const { db, space } = opts;
   const now = opts.now ?? Date.now;
   const app = opts.app ?? config.app;
   const machine = opts.machine ?? config.machine;
@@ -88,8 +87,6 @@ export function createServer(opts: ServerOptions) {
     return [...live, ...kept.filter((r) => !seen.has(`${r.taskId}:${r.id}`))].sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
   };
 
-  const assistant = new Assistant({ db, shelf, model, rows: async () => (await overview()).rows, runs: runsOf, machine, now, timeoutMs: config.assistantTimeoutMs });
-
   const body = async (req: Request): Promise<Record<string, unknown>> => {
     try { const v = await req.json(); return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {}; } catch { return {}; }
   };
@@ -97,7 +94,7 @@ export function createServer(opts: ServerOptions) {
     if (!sameOrigin(req)) return fail("cross-origin", "writes must come from this app's page as JSON", 403);
     try { return await h(req); } catch (e) { return failure(e); }
   };
-  const jobAction = (fn: (id: string, b: Record<string, unknown>) => Promise<unknown>) => write(async (req) => json({ ok: true, ...(await fn(req.params.id!, await body(req)) as object) }));
+  const jobAction = (fn: (id: number, actor: Actor) => Promise<unknown>) => write(async (req) => json({ ok: true, ...(await fn(Number(req.params.id), actorOf(await body(req))) as object) }));
 
   const machines = opts.machines ?? (async (): Promise<Machines> => ({ local: machine, peers: [], error: null }));
 
@@ -137,7 +134,9 @@ export function createServer(opts: ServerOptions) {
           // The platform names a counterpart caller in X-Space-Caller-App; the bus in x-space-caller.
           if (!remoteCallerAllowed(req.headers, app)) return fail("forbidden", "only this app on another space may call ops", 403);
           if ((req.headers.get("content-type") ?? "").split(";")[0]!.trim() !== "application/json") return fail("bad-request", "JSON body expected", 400);
-          const r = readRemote(await body(req));
+          const b = await body(req);
+          // From this machine itself (src/cli.ts through the bus) the machine list and the other machines too.
+          const r = ownCaller(req.headers, app) ? readOwn(b) : readRemote(b);
           if (!r) return fail("not-found", "not a route of this page", 404);
           const res: Response = await fetch(`http://127.0.0.1:${selfPort}${r.path}`, {
             method: r.method,
@@ -149,7 +148,7 @@ export function createServer(opts: ServerOptions) {
         },
       },
 
-      "/api/meta": () => json({ ok: true, app, machine, machineZone, defaultZone: config.defaultZone, writable: space.canWrite(), assistant: Boolean(model) }),
+      "/api/meta": () => json({ ok: true, app, machine, machineZone, defaultZone: config.defaultZone, writable: space.canWrite() }),
 
       "/api/overview": async () => {
         const { rows, spaceError } = await overview();
@@ -188,7 +187,7 @@ export function createServer(opts: ServerOptions) {
         GET: () => json({ ok: true, jobs: shelf.list() }),
         POST: write(async (req) => {
           const b = await body(req);
-          return json({ ok: true, job: await shelf.create(b, "page", zoneOf(b.zone)) }, 201);
+          return json({ ok: true, job: await shelf.create(b, actorOf(b), zoneOf(b.zone)) }, 201);
         }),
       },
       "/api/jobs/:id": {
@@ -199,14 +198,14 @@ export function createServer(opts: ServerOptions) {
         },
         PATCH: write(async (req) => {
           const b = await body(req);
-          return json({ ok: true, job: await shelf.update(Number(req.params.id), b, "page", zoneOf(b.zone)) });
+          return json({ ok: true, job: await shelf.update(Number(req.params.id), b, actorOf(b), zoneOf(b.zone)) });
         }),
       },
-      "/api/jobs/:id/pause": { POST: jobAction(async (id) => ({ job: await shelf.setEnabled(Number(id), false, "page") })) },
-      "/api/jobs/:id/resume": { POST: jobAction(async (id) => ({ job: await shelf.setEnabled(Number(id), true, "page") })) },
-      "/api/jobs/:id/run": { POST: jobAction(async (id) => await shelf.runNow(Number(id), "page")) },
-      "/api/jobs/:id/archive": { POST: jobAction(async (id) => ({ job: await shelf.archive(Number(id), "page") })) },
-      "/api/jobs/:id/restore": { POST: jobAction(async (id) => ({ job: await shelf.restore(Number(id), "page") })) },
+      "/api/jobs/:id/pause": { POST: jobAction(async (id, actor) => ({ job: await shelf.setEnabled(id, false, actor) })) },
+      "/api/jobs/:id/resume": { POST: jobAction(async (id, actor) => ({ job: await shelf.setEnabled(id, true, actor) })) },
+      "/api/jobs/:id/run": { POST: jobAction(async (id, actor) => await shelf.runNow(id, actor)) },
+      "/api/jobs/:id/archive": { POST: jobAction(async (id, actor) => ({ job: await shelf.archive(id, actor) })) },
+      "/api/jobs/:id/restore": { POST: jobAction(async (id, actor) => ({ job: await shelf.restore(id, actor) })) },
       "/api/reconcile": { POST: write(async () => json({ ok: true, report: await shelf.reconcile() })) },
 
       // What a schedule means before it is saved: normalised, in words, and its next runs.
@@ -218,23 +217,11 @@ export function createServer(opts: ServerOptions) {
         }),
       },
 
-      "/api/assistant": {
-        GET: () => {
-          const list = assistant.conversation();
-          return json({ ok: true, available: Boolean(model), session: list[0]?.session ?? 1, messages: list });
-        },
-        POST: write(async (req) => {
-          const b = await body(req);
-          const msgs = await assistant.turn({ message: String(b.message ?? ""), zone: zoneOf(b.zone), lang: langOf(b.lang), ...(typeof b.session === "number" ? { session: b.session } : {}) });
-          return json({ ok: true, messages: msgs });
-        }),
-      },
-      "/api/assistant/new": { POST: write(async () => json({ ok: true, session: assistant.fresh() })) },
-      "/api/assistant/confirm": {
-        POST: write(async (req) => {
-          const b = await body(req);
-          return json({ ok: true, messages: await assistant.confirm(String(b.token ?? ""), b.accept === true, langOf(b.lang)) });
-        }),
+      // Conversations of the page's former chat, kept to be read (src/cli.ts chats); nothing adds to them.
+      "/api/chats": () => json({ ok: true, chats: chatSessions(db) }),
+      "/api/chats/:session": (req) => {
+        const list = /^\d+$/.test(req.params.session) ? chatMessages(db, Number(req.params.session)) : [];
+        return list.length ? json({ ok: true, messages: list }) : fail("not-found", "no such conversation", 404);
       },
     },
     fetch: (req) => {
@@ -249,7 +236,7 @@ export function createServer(opts: ServerOptions) {
   });
   selfPort = server.port ?? 0;
 
-  return { server, port: server.port, shelf, assistant, stop: () => server.stop(true), reconcile: () => shelf.reconcile().then((r) => { if (r.created.length || r.fixed.length || r.failed.length || r.strays.length) log(`reconcile: created ${r.created.join(",") || "-"} fixed ${r.fixed.join(",") || "-"} failed ${r.failed.map((f) => f.name).join(",") || "-"} unknown ${r.strays.join(",") || "-"}`); return r; }) };
+  return { server, port: server.port, shelf, stop: () => server.stop(true), reconcile: () => shelf.reconcile().then((r) => { if (r.created.length || r.fixed.length || r.failed.length || r.strays.length) log(`reconcile: created ${r.created.join(",") || "-"} fixed ${r.fixed.join(",") || "-"} failed ${r.failed.map((f) => f.name).join(",") || "-"} unknown ${r.strays.join(",") || "-"}`); return r; }) };
 }
 
 if (import.meta.main) {
@@ -258,7 +245,6 @@ if (import.meta.main) {
   const db = openDatabase(databasePath());
   const op = await operatorToken();
   const space = httpSpace({ apiUrl: config.spaceApiUrl, appToken: config.spaceAppToken, operatorToken: op });
-  const model = modelClient({ apiUrl: config.spaceApiUrl, token: config.spaceAppToken });
   const machines = machineFinder({ apiUrl: config.spaceApiUrl, app: config.app, local: config.machine, token: config.spaceAppToken });
   const forward = forwarder({ apiUrl: config.spaceApiUrl, app: config.app, token: config.spaceAppToken, transport: machines.transport });
   // Agent jobs without a model run on the runtime of the Space's default model unless SHELF_AGENT_RUNTIME names one.
@@ -271,8 +257,8 @@ if (import.meta.main) {
     await follow();
     setInterval(() => void follow(), 10 * 60_000).unref();
   }
-  const app = createServer({ db, space, model, machines, forward, agentRuntime: () => runtime });
-  console.log(`[task-shelf] listening on http://127.0.0.1:${app.port} · machine ${config.machine || "?"} (${serverZone()}) · writes ${op ? "on" : "off (no operator credential)"} · assistant ${model ? "on" : "off"}`);
+  const app = createServer({ db, space, machines, forward, agentRuntime: () => runtime });
+  console.log(`[task-shelf] listening on http://127.0.0.1:${app.port} · machine ${config.machine || "?"} (${serverZone()}) · writes ${op ? "on" : "off (no operator credential)"}`);
   // A job whose ai-space task went missing (a lost write, a restored database) is put back.
   setTimeout(() => { app.reconcile().catch((e) => console.error(`[task-shelf] reconcile failed: ${(e as Error).message}`)); }, 3000);
   const shutdown = () => { app.stop(); db.close(); process.exit(0); };

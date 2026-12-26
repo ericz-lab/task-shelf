@@ -147,7 +147,7 @@ export interface ScheduleContext {
 }
 
 /**
- * Read a schedule from the page or the assistant:
+ * Read a schedule from the page or the command line:
  *   { kind: "cron", expr: "30 8 * * 1-5", tz?: "America/Los_Angeles" }
  *   { kind: "every", every: "30m" }            (or everyMs)
  *   { kind: "at", at: "2026-11-10T09:00:00-08:00" }  or  { kind: "at", local: "2026-11-10T09:00", tz? }

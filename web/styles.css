@@ -221,37 +221,10 @@
 .tx-tool summary { display:flex;align-items:center;gap:8px;padding:6px 12px;cursor:pointer;color:var(--ink);min-width:0 }
 .tx-tool summary .ttl { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted) }
 .tx-tool pre { margin:0 12px 10px;font-size:12px;max-height:320px;overflow:auto }
-
-/* ---- the assistant */
-.sp-aside-head .sp-tt { flex:none }
-.mach-pick { width:auto;max-width:9em;height:28px;margin-right:auto;padding:0 8px;font-size:12px }
-.as-btns { display:flex;align-items:center;gap:2px;margin-left:auto }
-.as-btns .sp-btn .ic { width:14px;height:14px }
-.presets { display:flex;flex-direction:column;align-items:flex-start;gap:6px }
-.preset { height:auto;min-height:32px;padding:6px 14px;white-space:normal;text-align:left;line-height:1.4 }
-.as-log { display:flex;flex-direction:column;gap:14px }
 .msg { display:flex;flex-direction:column;gap:10px;min-width:0 }
 .msg p,.sp-msg-me p { white-space:pre-wrap;overflow-wrap:anywhere }
 .msg p { line-height:1.7;color:var(--ink) }
 :root[lang="en"] .msg p { line-height:1.55 }
-.msg.hello p { color:var(--muted) }
-.acts { list-style:none;padding:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px }
-.act { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%;padding:6px 12px;border:1px solid var(--line);border-radius:var(--r-well);font-size:12px;color:var(--ink) }
-.act .ic { width:14px;height:14px;stroke-width:2 }
-.act.ok .ic { color:var(--ok) }
-.act.bad .ic { color:var(--bad) }
-.act-err { flex-basis:100%;font-family:var(--font-mono);color:var(--bad-tx);overflow-wrap:anywhere }
-.confirm { gap:10px }
-.confirm p { color:var(--ink) }
-.confirm-btns { display:flex;flex-wrap:wrap;gap:8px }
-.confirm.closed { flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px }
-.confirm.closed p { color:var(--muted);font-size:12px }
-.pulse { display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--run);margin-right:8px;vertical-align:middle;animation:fade .7s ease-in-out infinite alternate }
-.sp-composer textarea { height:40px;overflow-y:hidden }
-.sp-send:disabled { background:var(--pill);color:var(--faint);cursor:not-allowed }
-/* The space's feedback button floats in the bottom-right corner (36px at 16px; 44px at 20px on touch). */
-.sp-composer { padding-right:52px }
-@media (pointer: coarse) { .sp-composer { padding-right:64px } }
 
 /* ---- the job form */
 .job-dialog { width:min(100% - 24px, 640px) }
@@ -282,16 +255,12 @@
   .sp-seg.filters { display:flex;width:100%;overflow-x:auto }
   .sp-seg.filters button { flex:1 0 auto;padding:0 8px }
   .d-btns { width:100% }
-  .mach-pick { height:36px }
-  .sp-composer { padding-bottom:max(12px, env(safe-area-inset-bottom)) }
 }
 
-/* The kit hides the drawer close buttons and the mid-width assistant button before it styles
-   .sp-icon-btn and .sp-btn, so those later rules show them at every width; put the intended
-   visibility back (kit.css: .sp-side-close, .sp-aside-close, .sp-only-mid and its breakpoints). */
-.sp-side-close,.sp-aside-close,.sp-only-mid { display:none }
-@media (max-width:1199px) { .sp-only-mid { display:inline-flex } .sp-aside-close { display:inline-grid } }
-@media (max-width:959px) { .sp-only-mid { display:none } .sp-side-close { display:inline-grid } }
+/* The kit hides the drawer's close button before it styles .sp-icon-btn, so that later rule shows it at every
+   width; put the intended visibility back (kit.css: .sp-side-close and its breakpoint). */
+.sp-side-close { display:none }
+@media (max-width:959px) { .sp-side-close { display:inline-grid } }
 
 /* Under the system bar the brand and the heading are folded: no gap is left where they stood. */
 :root[data-bar="space"] .sp-brand { padding-block:0 }

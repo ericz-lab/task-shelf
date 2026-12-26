@@ -1,9 +1,11 @@
 /**
- * The tasks page: the jobs kept in this app with their
- * form, the detail of a selected row, and the assistant. State lives in the URL (?tab&f&q&sel&lang)
- * so a link reproduces the view. Times are shown in the browser's zone; schedules name their own.
+ * The tasks page: the jobs kept in this app with their form, and the detail of a selected row. State
+ * lives in the URL (?tab&f&q&sel&lang) so a link reproduces the view. Times are shown in the browser's
+ * zone; schedules name their own. A conversation about them is ai-space's, beside the page: the page
+ * says what is on screen (`pageContext`) and reads the jobs again when one has answered.
  */
 import { durationText, type Lang, runDuration, scheduleText } from "../src/describe.ts";
+import { type ContextItem, fitContext, type PageContext } from "./context.ts";
 import { applyTranslations, tr } from "./i18n.ts";
 import { nextRead } from "./refresh.ts";
 
@@ -28,9 +30,9 @@ interface Job {
   httpBody: string | null; prompt: string | null; agentModel: string | null; schedule: JobSchedule; timeoutMs: number; enabled: boolean; spaceTaskId: string | null; archivedAt: number | null;
 }
 interface Change { at: number; actor: "page" | "assistant" | "system"; action: string; detail: string }
-interface ActionResult { tool: string; ok: boolean; summary: string; error?: string }
-interface ConfirmCard { token: string; name: string; state: "open" | "done" | "declined" | "failed"; error?: string }
-interface Message { id: number; session: number; role: "user" | "assistant"; text: string; actions: ActionResult[]; confirm: ConfirmCard | null; createdAt: number }
+/** ai-space's `/_space/talk.js` (docs/talks.md): added by index.html, absent on an older ai-space and on the app's own port. */
+interface SpaceTalkApi { context?(c: PageContext | null): void; onAnswer?(fn: () => void): () => void }
+declare global { interface Window { spaceTalk?: SpaceTalkApi } }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
 const $$ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => [...root.querySelectorAll<T>(s)];
@@ -63,13 +65,8 @@ const S = {
   writable: true,
   loaded: false,
   loadError: "",
-  session: 1,
-  messages: [] as Message[],
-  assistantOn: true,
-  thinking: false,
   editing: null as Job | null,
   editingVia: "",
-  chatVia: store.get("task-shelf.chatVia") ?? "",
 };
 const t = (k: string, v?: Record<string, string | number>) => tr(k, S.lang, v);
 const locale = () => (S.lang === "zh" ? "zh-CN" : "en-US");
@@ -587,7 +584,6 @@ async function load(only: string[] | null = null) {
     }
     nexts.sort((a, b) => Date.parse(a.nextRunAt!) - Date.parse(b.nextRunAt!));
     Object.assign(S, { rows, counts, nextUp: nexts[0] ?? null, machines, writable: machines.some((x) => x.writable), loaded: true, loadError: "" });
-    renderMachinePickers();
   } catch (e) {
     S.loaded = true;
     S.loadError = errText(e);
@@ -608,6 +604,8 @@ function schedule() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (timer) clearTimeout(timer); timer = null; } else void load();
 });
+// Back from a conversation or another window: what changed meanwhile shows at once.
+addEventListener("focus", () => { if (!document.hidden) void load(); });
 
 /** `asked`: the machines just read; the detail of a row on another one keeps its runs instead of reading them again. */
 function render(asked?: Set<string>) {
@@ -615,6 +613,7 @@ function render(asked?: Set<string>) {
   renderTabs();
   renderList();
   void renderDetail(asked);
+  contextMoved();
 }
 
 function toast(text: string, err = false) {
@@ -672,18 +671,6 @@ function setSeg(group: string, value: string) {
   for (const p of $$(`[data-pane="${group}"]`)) p.hidden = p.dataset.v !== value;
 }
 const segValue = (group: string) => $$(`[data-seg="${group}"] button`).find((b) => b.getAttribute("aria-pressed") === "true")?.dataset.v ?? "";
-
-/** The machine pickers: the new-job form's and the assistant's, shown when there is more than one machine. */
-function renderMachinePickers() {
-  const opts = (sel: string, list: Machine[]) => list.map((m) => `<option value="${esc(m.via)}"${m.via === sel ? " selected" : ""}>${esc(m.name)}</option>`).join("");
-  const chat = $<HTMLSelectElement>("#as-machine");
-  const reachable = S.machines.filter((m) => !m.error);
-  // A remembered machine that is gone: back to this one, and its conversation.
-  if (!reachable.some((m) => m.via === S.chatVia) && S.chatVia) { S.chatVia = ""; S.messages = []; void loadChat(); }
-  chat.hidden = reachable.length < 2;
-  const html = opts(S.chatVia, reachable);
-  if (chat.dataset.html !== html) { chat.innerHTML = html; chat.dataset.html = html; }
-}
 
 function openForm(job: Job | null, via = "") {
   S.editing = job;
@@ -803,72 +790,50 @@ function openDelete(id: number, via: string) {
   $<HTMLDialogElement>("#del-dialog").showModal();
 }
 
-// ---------------------------------------------------------------- the assistant
+// ---------------------------------------------------------------- conversations beside the page
 
-function chipHtml(a: ActionResult): string {
-  return `<li class="act ${a.ok ? "ok" : "bad"}">${icon(a.ok ? "i-check" : "i-x")}<span>${esc(a.summary)}</span>${a.error ? `<span class="act-err">${esc(a.error)}</span>` : ""}</li>`;
+/**
+ * What is on screen, for a conversation the person begins beside the page (web/context.ts): the open job first, then
+ * the jobs shown; never a command, a prompt or an output, which the agent reads by number (src/cli.ts). `here` is this
+ * page's machine and an item of another one names it, since numbers are per machine; `zone` is the person's.
+ */
+function pageContext(): PageContext {
+  const rows = S.loaded ? visibleRows() : [];
+  const open = S.rows.find((r) => r.uid === S.sel);
+  const only = machineFilter();
+  const item = (r: Row): ContextItem => ({ kind: "job", id: r.jobId ?? r.key, title: r.name, ...(r === open ? { open: true } : {}), state: r.archived ? "archived" : !r.registered ? "not registered" : r.running ? "running" : !r.enabled ? "paused" : r.lastStatus === "error" ? "failing" : "on", ...(r.via ? { machine: nameOf(r.via) } : {}) });
+  const word = { on: "fOn", failing: "fFailing", paused: "fPaused", running: "fRunning" } as const;
+  const q = S.q.trim();
+  const summary = open
+    ? [t("ctxJob", { name: open.name }), multi() ? nameOf(open.via) : ""]
+    : [t(S.tab === "archived" ? "tabArchived" : "tabJobs"), S.filter ? t(word[S.filter]) : "", q ? t("ctxSearch", { q: q.slice(0, 60) }) : "", only === null ? "" : nameOf(only), t("ctxShown", { n: rows.length })];
+  return fitContext({
+    summary: summary.filter(Boolean).join(" · "),
+    items: [...(open ? [open] : []), ...rows.filter((r) => r !== open)].map(item),
+    view: { name: S.tab, filter: { ...(S.filter ? { only: S.filter } : {}), ...(q ? { q: q.slice(0, 100) } : {}), ...(only === null ? {} : { machine: nameOf(only) }), ...(nameOf("") ? { here: nameOf("") } : {}), zone: browserZone }, count: rows.length },
+  });
 }
-
-function confirmHtml(m: Message): string {
-  const c = m.confirm!;
-  if (c.state === "open") {
-    return `<div class="sp-draft confirm" data-token="${esc(c.token)}"><p>${esc(t("asConfirmQ", { name: c.name }))}</p><div class="confirm-btns"><button type="button" class="sp-btn-danger sm" data-act="confirm-yes">${esc(t("asConfirmYes"))}</button><button type="button" class="sp-btn sm" data-act="confirm-no">${esc(t("asConfirmNo"))}</button></div></div>`;
-  }
-  const label = c.state === "done" ? t("asConfirmDone") : c.state === "declined" ? t("asConfirmDeclined") : t("asConfirmFailed");
-  return `<div class="sp-draft confirm closed ${c.state}"><p>${esc(t("asConfirmQ", { name: c.name }))}</p>${badge(c.state === "done" ? "ok" : c.state === "failed" ? "bad" : "off", label)}</div>`;
+let contextTimer: ReturnType<typeof setTimeout> | undefined;
+let contextSent = "";
+/** The jobs, the view or the open job changed: tell the Space, once per change. */
+function contextMoved() {
+  clearTimeout(contextTimer);
+  contextTimer = setTimeout(() => {
+    if (!window.spaceTalk?.context) return;
+    const c = pageContext();
+    const text = JSON.stringify(c);
+    if (text === contextSent) return;
+    contextSent = text;
+    window.spaceTalk.context(c);
+  }, 300);
 }
-
-function renderChat() {
-  const log = $("#as-log");
-  const msgs = S.messages.map((m) => m.role === "user"
-    ? `<div class="sp-msg-me"><span class="sp-sr">${esc(t("asYou"))}</span><p>${esc(m.text)}</p></div>`
-    : `<div class="msg bot"><span class="sp-sr">${esc(t("asBot"))}</span><p>${esc(m.text)}</p>${m.actions.length ? `<ul class="acts">${m.actions.map(chipHtml).join("")}</ul>` : ""}${m.confirm ? confirmHtml(m) : ""}</div>`);
-  const hello = `<div class="msg bot hello"><span class="sp-sr">${esc(t("asBot"))}</span><p>${esc(S.assistantOn ? t("asHello") : t("asUnavailable"))}</p></div>`;
-  log.innerHTML = hello + msgs.join("") + (S.thinking ? `<div class="msg bot thinking"><span class="sp-sr">${esc(t("asBot"))}</span><p><span class="pulse"></span>${esc(t("asThinking"))}</p></div>` : "");
-  const scroller = $("#as-scroll");
-  scroller.scrollTop = scroller.scrollHeight;
-  $<HTMLButtonElement>("#as-send").disabled = S.thinking || !S.assistantOn;
+/** The script is there, maybe after the first draw. An answer may have changed the jobs: read them again. */
+function talkReady() {
+  contextMoved();
+  window.spaceTalk?.onAnswer?.(() => void load());
 }
-
-async function loadChat() {
-  try {
-    const d = await api<{ available: boolean; session: number; messages: Message[] }>(on(S.chatVia, "/api/assistant"));
-    S.assistantOn = d.available;
-    S.session = d.session;
-    S.messages = d.messages;
-  } catch { /* the page still works */ }
-  renderChat();
-}
-
-async function send(text: string) {
-  const msg = text.trim();
-  if (!msg || S.thinking) return;
-  S.thinking = true;
-  S.messages.push({ id: -1, session: S.session, role: "user", text: msg, actions: [], confirm: null, createdAt: Date.now() });
-  renderChat();
-  try {
-    const d = await api<{ messages: Message[] }>(on(S.chatVia, "/api/assistant"), { body: { message: msg, zone: browserZone, lang: S.lang, session: S.session } });
-    S.messages = S.messages.filter((m) => m.id !== -1).concat(d.messages);
-  } catch (e) {
-    S.messages = S.messages.filter((m) => m.id !== -1);
-    toast(errText(e), true);
-  }
-  S.thinking = false;
-  renderChat();
-  await load();
-}
-
-async function answerConfirm(token: string, accept: boolean) {
-  try {
-    const d = await api<{ messages: Message[] }>(on(S.chatVia, "/api/assistant/confirm"), { body: { token, accept, lang: S.lang } });
-    for (const m of S.messages) if (m.confirm?.token === token) m.confirm = { ...m.confirm, state: accept ? "done" : "declined" };
-    S.messages.push(...d.messages);
-    await loadChat();
-  } catch (e) {
-    toast(errText(e), true);
-  }
-  await load();
-}
+if (window.spaceTalk) talkReady();
+else document.querySelector('script[src="/_space/talk.js"]')?.addEventListener("load", talkReady);
 
 // ---------------------------------------------------------------- language and theme
 
@@ -879,7 +844,6 @@ function applyLang() {
   for (const b of $$("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === S.lang));
   themeLabel();
   render();
-  renderChat();
 }
 
 function themeLabel() {
@@ -911,7 +875,7 @@ addEventListener("space-bar", (e) => {
 for (const b of $$("[data-lang]")) b.addEventListener("click", () => { S.lang = b.dataset.lang as Lang; store.set("task-shelf.lang", S.lang); writeUrl(); applyLang(); });
 $("#theme").addEventListener("click", cycleTheme);
 $<HTMLInputElement>("#q").value = S.q;
-$("#q").addEventListener("input", (e) => { S.q = (e.target as HTMLInputElement).value; writeUrl(); renderList(); });
+$("#q").addEventListener("input", (e) => { S.q = (e.target as HTMLInputElement).value; writeUrl(); renderList(); contextMoved(); });
 for (const b of $$("[data-tab]")) b.addEventListener("click", () => {
   const tab = b.dataset.tab as Tab;
   // A filter left at the view's default follows the view (启用 shows nothing among archived jobs).
@@ -952,19 +916,8 @@ document.addEventListener("click", async (e) => {
       }
       case "transcript": return openTranscript(el.dataset.run!);
       case "toggle": return;
-      case "confirm-yes": case "confirm-no": {
-        const card = el.closest<HTMLElement>("[data-token]");
-        if (card) return answerConfirm(card.dataset.token!, el.dataset.act === "confirm-yes");
-        return;
-      }
-      case "preset": return void send(el.textContent ?? "");
-      case "as-open": openDrawer("sp-open-aside"); return $("#as-input").focus();
-      case "nav-open": openDrawer("sp-open-nav"); return $("#q").focus();
+      case "nav-open": openNav(); return $("#q").focus();
       case "drawer-close": return closeDrawers();
-      case "as-new": {
-        try { const r = await api<{ session: number }>(on(S.chatVia, "/api/assistant/new"), { body: {} }); S.session = r.session; S.messages = []; renderChat(); } catch (err) { toast(errText(err), true); }
-        return;
-      }
     }
     return;
   }
@@ -972,15 +925,10 @@ document.addEventListener("click", async (e) => {
   if (row && !(e.target as HTMLElement).closest("label, button, input")) { S.sel = S.sel === row.dataset.key ? null : row.dataset.key!; writeUrl(); render(); }
 });
 
-/** The left column below 960px and the assistant below 1200px are drawers: classes on body (docs/ui-kit.md). */
-function openDrawer(cls: "sp-open-nav" | "sp-open-aside") {
-  document.body.classList.remove("sp-open-nav", "sp-open-aside");
-  document.body.classList.add(cls, "sp-sheet-open");
-}
-function closeDrawers() {
-  document.body.classList.remove("sp-open-nav", "sp-open-aside", "sp-sheet-open");
-}
-for (const q of ["(min-width: 1200px)", "(min-width: 960px)"]) matchMedia(q).addEventListener("change", (e) => { if (e.matches) closeDrawers(); });
+/** The left column below 960px is a drawer: classes on body (docs/ui-kit.md). */
+const openNav = () => document.body.classList.add("sp-open-nav", "sp-sheet-open");
+const closeDrawers = () => document.body.classList.remove("sp-open-nav", "sp-sheet-open");
+matchMedia("(min-width: 960px)").addEventListener("change", (e) => { if (e.matches) closeDrawers(); });
 document.addEventListener("change", (e) => {
   const el = e.target as HTMLInputElement;
   if (el.dataset.act === "toggle") void act(el.checked ? "resume" : "pause", Number(el.dataset.id), el.dataset.via ?? "");
@@ -988,7 +936,7 @@ document.addEventListener("change", (e) => {
 document.addEventListener("keydown", (e) => {
   const row = (e.target as HTMLElement).closest?.<HTMLElement>(".row[data-key]");
   if (row && (e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); S.sel = S.sel === row.dataset.key ? null : row.dataset.key!; writeUrl(); render(); }
-  if (e.key === "/" && !(e.target as HTMLElement).closest("input, textarea, select")) { e.preventDefault(); if (!matchMedia("(min-width: 960px)").matches) openDrawer("sp-open-nav"); $("#q").focus(); }
+  if (e.key === "/" && !(e.target as HTMLElement).closest("input, textarea, select")) { e.preventDefault(); if (!matchMedia("(min-width: 960px)").matches) openNav(); $("#q").focus(); }
   if (e.key === "Escape" && document.body.classList.contains("sp-sheet-open") && !document.querySelector("dialog[open]")) closeDrawers();
 });
 
@@ -1002,27 +950,8 @@ $("#del-ok").addEventListener("click", async () => {
   $<HTMLDialogElement>("#del-dialog").close();
   if (deleting !== null) { const { id, via } = deleting; deleting = null; if (S.rows.find((r) => r.jobId === id && r.via === via)?.uid === S.sel) S.sel = null; await act("archive", id, via); }
 });
-/** The composer is one line and grows with what is typed, up to its max height. */
-function fitComposer() {
-  const i = $<HTMLTextAreaElement>("#as-input");
-  i.style.height = "";
-  if (i.value) i.style.height = `${Math.min(i.scrollHeight + 2, 120)}px`;
-  i.style.overflowY = i.scrollHeight > 120 ? "auto" : "hidden";
-}
-$("#as-input").addEventListener("input", fitComposer);
-$("#as-machine").addEventListener("change", (e) => {
-  S.chatVia = (e.target as HTMLSelectElement).value;
-  store.set("task-shelf.chatVia", S.chatVia || null);
-  S.messages = [];
-  void loadChat();
-});
-$("#as-form").addEventListener("submit", (e) => { e.preventDefault(); const i = $<HTMLTextAreaElement>("#as-input"); const v = i.value; i.value = ""; fitComposer(); void send(v); });
-$("#as-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>("#as-form").requestSubmit(); } });
-
 applyTranslations(document, S.lang);
 for (const b of $$("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === S.lang));
 themeLabel();
 render();
-renderChat();
 void load();
-void loadChat();

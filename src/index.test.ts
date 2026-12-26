@@ -8,8 +8,9 @@ import { appTask, fakeSpace } from "./testing.ts";
 
 const NOW = Date.parse("2026-11-08T13:00:00.000Z");
 const space = fakeSpace({ now: () => NOW, tasks: [appTask("theme-watch", "refresh")], apps: [{ name: "theme-watch", title: "Theme Watch", url: "https://theme-watch.example/" }] });
+const db = openDatabase(":memory:");
 const app = createServer({
-  db: openDatabase(":memory:"), space, model: null, port: 0, web: false, app: "task-shelf", machine: "box", machineZone: "America/Los_Angeles",
+  db, space, port: 0, web: false, app: "task-shelf", machine: "box", machineZone: "America/Los_Angeles",
   dataDir: mkdtempSync(join(tmpdir(), "task-shelf-")), now: () => NOW, log: () => {},
 });
 afterAll(() => app.stop());
@@ -20,7 +21,7 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
 describe("routes", () => {
   test("health and meta", async () => {
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
-    expect(await (await fetch(`${base}/api/meta`)).json()).toMatchObject({ ok: true, app: "task-shelf", machine: "box", writable: true, assistant: false });
+    expect(await (await fetch(`${base}/api/meta`)).json()).toMatchObject({ ok: true, app: "task-shelf", machine: "box", writable: true });
   });
 
   test("the icon is served from beside the source on every platform", async () => {
@@ -59,9 +60,29 @@ describe("routes", () => {
     expect((await fetch(`${base}/api/jobs`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" })).status).toBe(403);
   });
 
-  test("the assistant says when it has no model", async () => {
-    const r = (await (await post("/api/assistant", { message: "hi", lang: "en" })).json()) as { messages: { text: string }[] };
-    expect(r.messages[1]!.text).toContain("unavailable");
+  test("a change is logged for who made it", async () => {
+    const { job } = (await (await post("/api/jobs", { name: "by-agent", kind: "command", command: "true", schedule: { kind: "every", every: "1h" }, actor: "assistant" })).json()) as { job: { id: number } };
+    await post(`/api/jobs/${job.id}/pause`, { actor: "assistant" });
+    await post(`/api/jobs/${job.id}/resume`, {});
+    const { changes } = (await (await fetch(`${base}/api/jobs/${job.id}`)).json()) as { changes: { actor: string; action: string }[] };
+    expect(changes.map((c) => `${c.actor}:${c.action}`)).toEqual(["page:resume", "assistant:pause", "assistant:create"]);
+    await post(`/api/jobs/${job.id}/archive`, {});
+  });
+
+  test("the former chat can be read and not written", async () => {
+    expect(await (await fetch(`${base}/api/chats`)).json()).toEqual({ ok: true, chats: [] });
+    const add = db.query("INSERT INTO chat (session, role, text, actions, confirm, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+    add.run(1, "user", "why did ping fail?", null, null, NOW - 9000);
+    add.run(1, "assistant", "It timed out.", JSON.stringify([{ tool: "get_runs", ok: true, summary: "Read ping" }]), null, NOW - 8000);
+    add.run(2, "user", "delete ping", null, null, NOW - 1000);
+    expect(((await (await fetch(`${base}/api/chats`)).json()) as { chats: unknown[] }).chats).toEqual([
+      { session: 2, messages: 1, first: "delete ping", startedAt: NOW - 1000, lastAt: NOW - 1000 },
+      { session: 1, messages: 2, first: "why did ping fail?", startedAt: NOW - 9000, lastAt: NOW - 8000 },
+    ]);
+    const { messages } = (await (await fetch(`${base}/api/chats/1`)).json()) as { messages: { role: string; text: string; actions: unknown[] }[] };
+    expect(messages.map((m) => `${m.role}: ${m.text} ${m.actions.length}`)).toEqual(["user: why did ping fail? 0", "assistant: It timed out. 1"]);
+    expect((await fetch(`${base}/api/chats/9`)).status).toBe(404);
+    expect((await post("/api/assistant", { message: "hi" })).status).toBe(404);
   });
 
   test("another app's task is not listed and its runs are not reachable", async () => {
