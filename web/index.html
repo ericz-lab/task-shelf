@@ -19,6 +19,8 @@
 <link rel="stylesheet" href="./styles.css">
 <!-- ai-space usage heartbeat (docs/usage.md); added at runtime so Bun's HTML bundler leaves it alone -->
 <script>(function(){var s=document.createElement("script");s.src="/_space/usage.js";s.defer=true;document.head.appendChild(s)})()</script>
+<!-- ai-space conversations beside the page (docs/talks.md): window.spaceTalk, used by app.ts once it loaded; a 404 on an older ai-space -->
+<script>(function(){var s=document.createElement("script");s.src="/_space/talk.js";s.defer=true;document.head.appendChild(s)})()</script>
 <!-- ai-space feedback button (docs/feedback.md); shows only when the owner turned it on -->
 <script>(function(){var s=document.createElement("script");s.src="/_space/feedback.js";s.defer=true;document.head.appendChild(s)})()</script>
 </head>
@@ -34,11 +36,9 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/></symbol>
-  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V6M6 11l6-6 6 6"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></symbol>
-  <symbol id="i-new" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
 </svg>
 
@@ -85,12 +85,11 @@
     </div>
   </nav>
 
-  <div class="sp-work has-aside">
+  <div class="sp-work">
     <main class="sp-center" id="main">
       <div class="sp-mbar" data-space-bar>
         <button type="button" class="sp-icon-btn" data-act="nav-open" data-space-item data-i18n-aria="navOpen" aria-label="打开菜单"><svg class="ic"><use href="#i-menu"/></svg></button>
         <strong data-i18n="app">定时任务收纳</strong>
-        <button type="button" class="sp-icon-btn" data-act="as-open" data-space-item data-i18n-aria="assistantOpen" aria-label="AI 助手"><svg class="ic"><use href="#i-chat"/></svg></button>
       </div>
 
       <header class="sp-head" data-space-bar>
@@ -99,7 +98,6 @@
           <p class="sum" id="sum" data-space-item aria-live="polite"></p>
         </div>
         <div class="sp-head-actions">
-          <button type="button" class="sp-btn sp-only-mid" data-act="as-open" data-space-item><svg class="ic"><use href="#i-chat"/></svg><span data-i18n="assistantOpen">AI 助手</span></button>
           <button type="button" class="sp-btn-ink" data-act="new" data-space-item="main"><svg class="ic"><use href="#i-plus"/></svg><span data-i18n="newJob">新建任务</span></button>
         </div>
       </header>
@@ -136,30 +134,6 @@
 
       <section id="detail" class="sp-tile pad detail" hidden aria-live="polite"></section>
     </main>
-
-    <aside class="sp-tile sp-aside" id="assistant" aria-labelledby="as-title">
-      <div class="sp-aside-head">
-        <h2 class="sp-tt" id="as-title"><span class="sp-sq" aria-hidden="true"></span><span data-i18n="asTitle">AI 助手</span></h2>
-        <select id="as-machine" class="sp-select mach-pick" hidden data-i18n-aria="asMachine" aria-label="助手所在机器"></select>
-        <div class="as-btns">
-          <button type="button" class="sp-btn ghost sm" data-act="as-new"><svg class="ic"><use href="#i-new"/></svg><span data-i18n="asNew">新对话</span></button>
-          <button type="button" class="sp-icon-btn sp-aside-close" data-act="drawer-close" data-i18n-aria="asClose" aria-label="关闭助手"><svg class="ic"><use href="#i-x"/></svg></button>
-        </div>
-      </div>
-      <div class="sp-aside-body" id="as-scroll">
-        <div class="presets">
-          <button type="button" class="sp-btn outline preset" data-act="preset" data-i18n="asP1">有哪些任务在失败？</button>
-          <button type="button" class="sp-btn outline preset" data-act="preset" data-i18n="asP2">新建一个每天早上 8 点的任务</button>
-          <button type="button" class="sp-btn outline preset" data-act="preset" data-i18n="asP3">接下来一小时会运行什么？</button>
-        </div>
-        <div class="as-log" id="as-log" aria-live="polite"></div>
-      </div>
-      <form id="as-form" class="sp-composer">
-        <label class="sp-sr" for="as-input" data-i18n="asLabel">给 AI 助手的消息</label>
-        <textarea id="as-input" rows="1" maxlength="4000" placeholder="" data-i18n-ph="asPh"></textarea>
-        <button type="submit" id="as-send" class="sp-send" data-i18n-aria="asSend" aria-label="发送"><svg class="ic"><use href="#i-send"/></svg></button>
-      </form>
-    </aside>
   </div>
 </div>
 <div class="sp-scrim" data-act="drawer-close"></div>
